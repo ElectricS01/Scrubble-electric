@@ -17,6 +17,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 
 @property (strong) NSTextField *apiKeyField;
 @property (strong) NSSecureTextField *apiSecretField;
+@property (strong) NSSecureTextField *customAPIAuthField;
 @property (strong) NSButton *authorizeButton;
 @property (strong) NSButton *completeAuthButton;
 @property (strong) NSTextField *usernameField;
@@ -37,7 +38,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 @implementation ScrubbleMacSettings
 
 - (instancetype)initWithScrobbler:(Scrobbler *)scrobbler {
-    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 450, 675)
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 450, 710)
                                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                                                      backing:NSBackingStoreBuffered
                                                        defer:NO];
@@ -62,7 +63,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     const CGFloat kLblW = 100;
     const CGFloat kFldW = 300;
     const CGFloat kFldX = kPad + kLblW + 10;
-    __block CGFloat y = 635;
+    __block CGFloat y = 670;
 
     NSButton *(^addCheckbox)(NSString *, CGFloat, CGFloat) = ^(NSString *title, CGFloat gap, CGFloat indent) {
         y -= gap;
@@ -115,6 +116,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
     _apiKeyField = addField(@"API Key:", @"Last.fm API key", NO, 35);
     _apiSecretField = (NSSecureTextField *)addField(@"API Secret:", @"Last.fm API secret", YES, 35);
     addButton(@"Get API Key from Last.fm", kFldX, 200, 25, @selector(openAPIKeyPage:), NSBezelStyleInline);
+    _customAPIAuthField = (NSSecureTextField *)addField(@"Authorization:", @"Optional; e.g. Bearer token", YES, 35);
 
     // --- OAuth Authorization ---
     _authorizeButton = addButton(@"Authorize with Last.fm", kPad, 170, 40, @selector(authorizeWithLastfm:), NSBezelStyleRounded);
@@ -173,6 +175,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 
     _apiKeyField.stringValue = [store apiKey] ?: @"";
     _apiSecretField.stringValue = [store apiSecret] ?: @"";
+    _customAPIAuthField.stringValue = [store customAPIAuth] ?: @"";
     _usernameField.stringValue = [store username] ?: @"";
     _passwordField.stringValue = [store password] ?: @"";
     _scrobbleAfterSlider.doubleValue = [store scrobbleAfter];
@@ -202,6 +205,7 @@ static NSDictionary<NSString *, NSString *> *kSupportedApps(void) {
 
     [store setAPIKey:_apiKeyField.stringValue];
     [store setAPISecret:_apiSecretField.stringValue];
+    [store setCustomAPIAuth:_customAPIAuthField.stringValue];
     [store setUsername:_usernameField.stringValue];
     [store setPassword:_passwordField.stringValue];
     [store setScrobbleAfter:_scrobbleAfterSlider.floatValue];

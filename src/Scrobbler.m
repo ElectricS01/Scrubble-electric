@@ -28,6 +28,7 @@ BOOL SCRMediaRemoteSymbolsAvailable(void) {
 @implementation Scrobbler {
 	dispatch_block_t _pendingScrobbleBlock;
 	NSDate *_lastNotificationTime;
+	BOOL _observerRegistered;
 }
 
 - (void)requestLastfm:(NSMutableDictionary *)params completionHandler:(void(^)(NSData *, NSHTTPURLResponse *, NSError *))completionHandler {
@@ -70,10 +71,99 @@ BOOL SCRMediaRemoteSymbolsAvailable(void) {
 }
 #endif
 
+#if TARGET_OS_OSX
+- (void)postCustomAPIEvent:(NSString *)event track:(NSString *)track artist:(NSString *)artist album:(NSString *)album timestamp:(NSNumber *)timestamp {
+	NSURL *url = [NSURL URLWithString:CUSTOM_API_URL];
+	if (!url || !url.host.length) {
+		NSLog(@"[Scrubble] Custom API URL is invalid");
+		return;
+	}
+
+	NSDictionary *payload = @{
+		@"event": event,
+		@"track": track ?: @"",
+		@"artist": artist ?: @"",
+		@"album": album ?: @"",
+		@"timestamp": timestamp ?: @([[NSDate date] timeIntervalSince1970])
+	};
+	NSError *serializationError = nil;
+	NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:&serializationError];
+	if (!body) {
+		NSLog(@"[Scrubble] Failed to encode custom API payload: %@", serializationError.localizedDescription);
+		return;
+	}
+
+	NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+	request.HTTPMethod = @"POST";
+	request.HTTPBody = body;
+	request.timeoutInterval = 15.0;
+	[request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+
+	NSString *authorization = [[CredentialStore sharedStore] customAPIAuth];
+	if (authorization.length > 0) {
+		if ([authorization rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) {
+			NSLog(@"[Scrubble] Custom API Authorization value contains a newline");
+			return;
+		}
+		[request setValue:authorization forHTTPHeaderField:@"Authorization"];
+	}
+
+	void (^reportFailure)(NSString *) = ^(NSString *reason) {
+		NSLog(@"[Scrubble] Custom API %@ request failed: %@", event, reason);
+		if (![event isEqualToString:@"scrobble"] || [self hasLastfmSession]) return;
+		dispatch_async(dispatch_get_main_queue(), ^{
+			[[NSNotificationCenter defaultCenter] postNotificationName:ScrubbleScrobbleFailedNotification
+				object:self
+				userInfo:@{
+					@"track": track ?: @"", @"artist": artist ?: @"",
+					@"album": album ?: @"", @"timestamp": timestamp.stringValue ?: @"",
+					@"reason": reason ?: @""
+				}];
+		});
+	};
+
+	[[NSURLSession.sharedSession dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+		if (error) {
+			reportFailure(error.localizedDescription);
+			return;
+		}
+		if (![response isKindOfClass:[NSHTTPURLResponse class]]) {
+			reportFailure(@"No HTTP response");
+			return;
+		}
+		NSInteger statusCode = ((NSHTTPURLResponse *)response).statusCode;
+		if (statusCode < 200 || statusCode >= 300) {
+			reportFailure([NSString stringWithFormat:@"HTTP %ld", (long)statusCode]);
+			return;
+		}
+		NSLog(@"[Scrubble] Sent custom API event: %@", event);
+		if ([event isEqualToString:@"scrobble"] && ![self hasLastfmSession]) {
+			self->_lastScrobbledTrack = track;
+			self->_lastScrobbledArtist = artist;
+			self->_lastScrobbledAlbum = album;
+			self->_lastScrobbledDate = [NSDate date];
+			[self postNotification:ScrubbleTrackScrobbledNotification track:track artist:artist album:album];
+		}
+	}] resume];
+}
+#endif
+
+- (BOOL)hasLastfmSession {
+	return self.loggedIn && self.token.length > 0 && self.apiKey.length > 0 && self.apiSecret.length > 0;
+}
+
 - (void)updateNowPlaying:(NSString *)music withArtist:(NSString *)artist album:(NSString *)album {
 	_currentTrack = music;
 	_currentArtist = artist;
 	_currentAlbum = album;
+
+#if TARGET_OS_OSX
+	[self postCustomAPIEvent:@"now_playing" track:music artist:artist album:album
+		timestamp:@([[NSDate date] timeIntervalSince1970])];
+	[self postNotification:ScrubbleNowPlayingChangedNotification track:music artist:artist album:album];
+#endif
+
+	if (![self hasLastfmSession]) return;
 
 	NSMutableDictionary *params = [@{
 		@"track": music,
@@ -85,13 +175,17 @@ BOOL SCRMediaRemoteSymbolsAvailable(void) {
 	[self requestLastfm:params completionHandler:^(NSData *data, NSHTTPURLResponse *response, NSError *error) {
 		if (response.statusCode != 200) return;
 		NSLog(@"[Scrubble] Updated now playing: %@", music);
-#if TARGET_OS_OSX
-		[self postNotification:ScrubbleNowPlayingChangedNotification track:music artist:artist album:album];
-#endif
 	}];
 }
 
 - (void)scrobbleTrack:(NSString *)music withArtist:(NSString *)artist album:(NSString *)album atTimestamp:(NSString *)timestamp {
+#if TARGET_OS_OSX
+	[self postCustomAPIEvent:@"scrobble" track:music artist:artist album:album
+		timestamp:@(timestamp.doubleValue)];
+#endif
+
+	if (![self hasLastfmSession]) return;
+
 	NSMutableDictionary *params = [@{
 		@"track[0]": music,
 		@"artist[0]": artist,
@@ -163,17 +257,24 @@ BOOL SCRMediaRemoteSymbolsAvailable(void) {
 }
 
 - (void)loadToken {
+#if TARGET_OS_OSX
+	[self registerObserver];
+#endif
+
 	NSString *storedToken = [[CredentialStore sharedStore] token];
 	if (storedToken) {
 		self.token = storedToken;
 		self.loggedIn = YES;
+#if !TARGET_OS_OSX
 		[self registerObserver];
+#endif
 		NSLog(@"[Scrubble] Found token in keychain");
 		return;
 	}
 
-	if (!self.password || self.password.length == 0) {
-		NSLog(@"[Scrubble] No token and no password — authorize via settings");
+	if (self.apiKey.length == 0 || self.apiSecret.length == 0 || self.password.length == 0) {
+		self.loggedIn = NO;
+		NSLog(@"[Scrubble] No complete Last.fm credentials — authorize via settings if Last.fm scrobbling is needed");
 		return;
 	}
 
@@ -229,11 +330,13 @@ BOOL SCRMediaRemoteSymbolsAvailable(void) {
 }
 
 - (void)registerObserver {
+	if (_observerRegistered) return;
 	[[NSNotificationCenter defaultCenter] addObserver:self
 		selector:@selector(musicDidChange:)
 		name:(__bridge NSNotificationName)kMRMediaRemoteNowPlayingInfoDidChangeNotification
 		object:nil];
 	MRMediaRemoteRegisterForNowPlayingNotifications(dispatch_get_main_queue());
+	_observerRegistered = YES;
 
 	[self getCurrentlyPlayingMusicWithcompletionHandler:^(NSString *rawTrack, NSString *rawArtist, NSString *rawAlbum, NSDate *date, NSNumber *duration) {
 		NSString *track = rawTrack, *artist = rawArtist, *album = rawAlbum;
@@ -258,11 +361,14 @@ BOOL SCRMediaRemoteSymbolsAvailable(void) {
 }
 
 - (void)unregisterObserver {
-	[[NSNotificationCenter defaultCenter] removeObserver:self
-		name:(__bridge NSNotificationName)kMRMediaRemoteNowPlayingInfoDidChangeNotification
-		object:nil];
-	MRUnregisterFn unreg = SCRGetUnregisterFn();
-	if (unreg) unreg();
+	if (_observerRegistered) {
+		[[NSNotificationCenter defaultCenter] removeObserver:self
+			name:(__bridge NSNotificationName)kMRMediaRemoteNowPlayingInfoDidChangeNotification
+			object:nil];
+		MRUnregisterFn unreg = SCRGetUnregisterFn();
+		if (unreg) unreg();
+		_observerRegistered = NO;
+	}
 	[self cancelPendingScrobble];
 }
 

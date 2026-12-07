@@ -73,11 +73,20 @@ void updatePrefs() {
 	[[CredentialStore sharedStore] setScrobbleOnStartup:scrobbleOnStartupPref ? [scrobbleOnStartupPref boolValue] : NO];
 #endif
 
-	if (!apiKey || !apiSecret || !enabled) { enabled = NO; return; }
+	if (!enabled) {
+		[scrobbler unregisterObserver];
+		return;
+	}
+
+#if TARGET_OS_OSX
+	initScrobbler(apiKey ?: @"", apiSecret ?: @"", username ?: @"", password ?: @"", scrobbleAfter, apps);
+#else
+	if (!apiKey || !apiSecret) { enabled = NO; return; }
 	// Allow token-only init (OAuth) — no password needed if token exists
 	NSString *existingToken = [[CredentialStore sharedStore] token];
 	if (!existingToken && (!username || !password)) { enabled = NO; return; }
 	initScrobbler(apiKey, apiSecret, username ?: @"", password ?: @"", scrobbleAfter, apps);
+#endif
 }
 
 #if TARGET_OS_OSX

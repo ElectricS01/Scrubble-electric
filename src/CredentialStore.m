@@ -4,6 +4,7 @@ NSString *const kCredentialKeyUsername = @"username";
 NSString *const kCredentialKeyPassword = @"password";
 NSString *const kCredentialKeyAPIKey = @"apiKey";
 NSString *const kCredentialKeyAPISecret = @"apiSecret";
+NSString *const kCredentialKeyCustomAPIAuth = @"customAPIAuth";
 NSString *const kCredentialKeyToken = @"token";
 NSString *const kCredentialKeyEnabled = @"enabled";
 NSString *const kCredentialKeyScrobbleAfter = @"scrobbleAfter";
@@ -167,6 +168,22 @@ NSString *const kCredentialKeyScrobbleOnStartup = @"scrobbleOnStartup";
 #endif
 }
 
+- (void)setCustomAPIAuth:(NSString *)authorization {
+#if TARGET_OS_OSX
+    [self setKeychainValue:authorization forKey:kCredentialKeyCustomAPIAuth];
+#else
+    [self setPreferenceValue:authorization forKey:kCredentialKeyCustomAPIAuth];
+#endif
+}
+
+- (NSString *)customAPIAuth {
+#if TARGET_OS_OSX
+    return [self keychainValueForKey:kCredentialKeyCustomAPIAuth];
+#else
+    return [self preferenceValueForKey:kCredentialKeyCustomAPIAuth];
+#endif
+}
+
 - (void)setToken:(NSString *)token {
     [self setKeychainValue:token forKey:kCredentialKeyToken];
 }
@@ -245,6 +262,7 @@ NSString *const kCredentialKeyScrobbleOnStartup = @"scrobbleOnStartup";
         kCredentialKeyPassword: [self password] ?: @"",
         kCredentialKeyAPIKey: [self apiKey] ?: @"",
         kCredentialKeyAPISecret: [self apiSecret] ?: @"",
+        kCredentialKeyCustomAPIAuth: [self customAPIAuth] ?: @"",
         kCredentialKeyToken: [self token] ?: @"",
     };
 }
@@ -254,6 +272,7 @@ NSString *const kCredentialKeyScrobbleOnStartup = @"scrobbleOnStartup";
     [self deleteKeychainValueForKey:kCredentialKeyPassword];
     [self deleteKeychainValueForKey:kCredentialKeyAPIKey];
     [self deleteKeychainValueForKey:kCredentialKeyAPISecret];
+    [self deleteKeychainValueForKey:kCredentialKeyCustomAPIAuth];
     [self deleteKeychainValueForKey:kCredentialKeyToken];
 }
 

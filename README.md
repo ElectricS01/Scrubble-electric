@@ -22,6 +22,11 @@ Xcode command-line tools + Theos (with patched `MediaRemote.h` in `${THEOS}/vend
 ### macOS
 
 ```sh
+export THEOS="$HOME/.scrubble-build"
+mkdir -p "$THEOS/vendor/include/MediaRemote"
+curl -fL https://raw.githubusercontent.com/theos/headers/master/MediaRemote/MediaRemote.h \
+  -o "$THEOS/vendor/include/MediaRemote/MediaRemote.h"
+
 make -f Makefile.macos              # → build/macos/Scrubble.app
 make -f Makefile.macos run          # build and launch
 ```
@@ -116,4 +121,3 @@ layout/                 iOS LaunchDaemon plist + Debian metadata
 Makefile                iOS build (Theos)
 Makefile.macos          macOS build (clang)
 ```
-
